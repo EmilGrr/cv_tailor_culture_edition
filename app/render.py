@@ -1,3 +1,4 @@
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ TEMPLATES = {
     "classic": "Classic - serif, centred header",
     "fun": "Fun - colourful and playful",
     "compact": "Compact - dense, for longer histories",
+    "airy": "Airy - classic with generous spacing",
 }
 
 LABELS = {
@@ -87,6 +89,16 @@ def _period(start: str, end: str, present: str) -> str:
     return _join([start, end], " – ")
 
 
+def _hyperlink(link: str) -> str:
+    """Make a contact link clickable; the visible text stays as the user typed it."""
+    link = " ".join(link.split())
+    if not link:
+        return ""
+    url = link if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", link) else "https://" + link
+    url = "".join(f"%{ord(ch):02X}" if ch in "\\{}%#^~ " or ord(ch) > 126 else ch for ch in url)
+    return rf"\href{{{url}}}{{{latex_escape(link)}}}"
+
+
 def build_context(cv: CV) -> dict:
     labels = LABELS[cv.language]
     c = _escape_tree(cv.model_dump())
@@ -104,7 +116,7 @@ def build_context(cv: CV) -> dict:
         "c": c,
         "show": {key: key not in cv.hidden_sections for key in HIDEABLE_SECTIONS},
         "contact_line": _join(
-            [contact["city"], contact["email"], contact["phone"], *contact["links"]], " · "
+            [contact["city"], contact["email"], contact["phone"], *map(_hyperlink, cv.contact.links)], " · "
         ),
         "skills_line": _join(c["core_skills"]),
         "digital_line": _join(c["digital_skills"]),

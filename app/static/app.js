@@ -207,8 +207,10 @@ $("#draft-btn").addEventListener("click", (e) =>
       const app = await api("/draft", sendJson("POST", { job_text: $("#job-text").value, job_url: $("#job-url").value }));
       $("#job-text").value = "";
       $("#job-url").value = "";
+      app.cv.hidden_sections = [...new Set([...(app.cv.hidden_sections || []), ...rememberedHidden()])];
       await loadSaved();
       openApp(app, "edit");
+      saveNow();
     } catch (err) { banner(err.message); }
   })
 );
@@ -236,6 +238,15 @@ async function loadSaved() {
 /* ---------- Editor ---------- */
 let saveTimer = null;
 const openSections = new Set();   // empty sections the user has just added
+
+// Which sections the user removes is remembered between sessions and applied to new drafts.
+const HIDDEN_KEY = "cvtailor.hiddenSections";
+const rememberedHidden = () => {
+  try { return JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []; } catch { return []; }
+};
+const rememberHidden = () => {
+  try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(A.cv.hidden_sections)); } catch { /* storage unavailable */ }
+};
 
 const SECTIONS = [
   { key: "contact", title: "Contact" },
@@ -349,7 +360,15 @@ function bulletsBlock(bullets) {
         ta.value = b.text;
         ta.addEventListener("input", () => { b.text = ta.value; autosize(ta); markEdited(); });
         requestAnimationFrame(() => autosize(ta));
+        const move = (d) => {
+          const j = i + d;
+          if (j < 0 || j >= bullets.length) return;
+          [bullets[i], bullets[j]] = [bullets[j], bullets[i]];
+          markEdited(); draw();
+        };
         return h("div", { class: "bullet" }, ta, sourceChip(b.source),
+          h("button", { class: "icon-btn", type: "button", title: "Move up", "aria-label": "Move bullet up", disabled: i === 0, onclick: () => move(-1) }, "↑"),
+          h("button", { class: "icon-btn", type: "button", title: "Move down", "aria-label": "Move bullet down", disabled: i === bullets.length - 1, onclick: () => move(1) }, "↓"),
           h("button", { class: "icon-btn", type: "button", title: "Remove bullet", onclick: () => { bullets.splice(i, 1); markEdited(); draw(); } }, "✕"));
       }),
       h("button", { class: "btn small ghost add", type: "button", onclick: () => { bullets.push({ text: "", source: "" }); markEdited(); draw(); } }, "Add bullet")
@@ -409,6 +428,7 @@ function renderEditor() {
     ? [h("span", { class: "hint" }, "Add a section:"), ...addable.map((s) =>
         h("button", { class: "btn small ghost", type: "button", onclick: () => {
           A.cv.hidden_sections = A.cv.hidden_sections.filter((k) => k !== s.key);
+          rememberHidden();
           openSections.add(s.key);
           scheduleSave();
           renderEditor();
@@ -443,6 +463,7 @@ function sectionCard(sec) {
   if (sec.key !== "contact") {
     head.append(h("button", { class: "link-btn", type: "button", title: "Remove this section from the CV", onclick: () => {
       A.cv.hidden_sections.push(sec.key);
+      rememberHidden();
       openSections.delete(sec.key);
       scheduleSave();
       renderEditor();

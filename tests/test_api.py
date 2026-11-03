@@ -23,7 +23,7 @@ def _add_note():
 
 def test_status_lists_templates():
     body = client.get("/api/status").json()
-    assert {t["id"] for t in body["templates"]} == {"classic", "fun", "compact"}
+    assert {t["id"] for t in body["templates"]} == {"classic", "fun", "compact", "airy"}
     assert body["model_id"] == "eu.anthropic.claude-sonnet-5-5"
 
 
