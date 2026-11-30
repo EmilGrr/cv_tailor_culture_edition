@@ -7,9 +7,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pypdf import PdfReader
 
-from . import ingest, jobs, llm, render, storage
+from . import checks, ingest, jobs, kb, llm, pipeline, render, storage
 from .config import demo_data_enabled, fake_llm_enabled, get_settings, has_aws_credentials
-from .models import CV
+from .models import CV, Request
 
 app = FastAPI(title="CV Tailor")
 
@@ -33,6 +33,14 @@ class DraftIn(BaseModel):
     job_url: str = ""
 
 
+class RequestsIn(BaseModel):
+    requests: list[Request]
+
+
+class CardIn(BaseModel):
+    text: str
+
+
 class RegenerateIn(BaseModel):
     cv: CV
     section: str
@@ -48,6 +56,10 @@ class SaveIn(BaseModel):
 class RenderIn(BaseModel):
     cv: CV
     template: str
+
+
+class CheckIn(BaseModel):
+    cv: CV
 
 
 def _not_found(exc: KeyError) -> HTTPException:
@@ -131,24 +143,94 @@ def fetch_job(body: FetchIn):
         raise HTTPException(422, str(exc))
 
 
-@app.post("/api/draft")
-def draft(body: DraftIn):
+@app.post("/api/analyse")
+def analyse(body: DraftIn):
+    """Phase 1: ingest pending sources, then split the posting into requests matched against the knowledge base."""
     if len(body.job_text.strip()) < 40:
         raise HTTPException(422, "The job posting text is too short.")
     try:
-        result = llm.draft_cv(body.job_text.strip(), ingest.build_corpus())
+        return pipeline.analyse(body.job_text.strip(), body.job_url)
     except llm.LLMError as exc:
         raise HTTPException(502, str(exc))
-    title = " - ".join(p for p in [result.analysis.title, result.analysis.employer] if p) or "Untitled"
-    return storage.create_application(
+
+
+@app.put("/api/applications/{app_id}/requests")
+def save_requests(app_id: str, body: RequestsIn):
+    try:
+        return storage.update_application(app_id, {"requests": [r.model_dump() for r in body.requests]})
+    except KeyError as exc:
+        raise _not_found(exc)
+
+
+@app.post("/api/applications/{app_id}/compose")
+def compose(app_id: str):
+    """Phase 2: write the CV from the picked cards and added texts."""
+    try:
+        return pipeline.compose(app_id)
+    except KeyError as exc:
+        raise _not_found(exc)
+    except llm.LLMError as exc:
+        raise HTTPException(502, str(exc))
+
+
+# ---------- Knowledge base ----------
+
+def _kb_view() -> dict:
+    store = kb.load()
+    names = {s["id"]: s["name"] for s in ingest.list_sources()}
+    topics = [
         {
-            "title": title,
-            "job_text": body.job_text.strip(),
-            "job_url": body.job_url,
-            "template": "classic",
-            **result.model_dump(),
+            **t,
+            "header": kb.topic_header(t),
+            "cards": [
+                {"id": c["id"], "text": c["text"], "sources": [names.get(x, "?") for x in c["sources"]]}
+                for c in store["cards"]
+                if c["topic"] == t["id"]
+            ],
         }
-    )
+        for t in store["topics"]
+    ]
+    return {"topics": topics, "pending": [s["name"] for s in kb.pending_sources(store)], "log": store["log"][:30]}
+
+
+@app.get("/api/kb")
+def get_kb():
+    return _kb_view()
+
+
+@app.post("/api/kb/ingest")
+def kb_ingest():
+    try:
+        result = pipeline.run_ingestion()
+    except llm.LLMError as exc:
+        raise HTTPException(502, str(exc))
+    return {**_kb_view(), "ingestion": result}
+
+
+@app.post("/api/kb/rebuild")
+def kb_rebuild():
+    kb.reset()
+    return kb_ingest()
+
+
+@app.put("/api/kb/cards/{card_id}")
+def kb_edit_card(card_id: str, body: CardIn):
+    if not body.text.strip():
+        raise HTTPException(422, "The card is empty.")
+    try:
+        kb.edit_card(card_id, body.text)
+    except KeyError as exc:
+        raise _not_found(exc)
+    return _kb_view()
+
+
+@app.delete("/api/kb/cards/{card_id}")
+def kb_delete_card(card_id: str):
+    try:
+        kb.delete_card(card_id)
+    except KeyError as exc:
+        raise _not_found(exc)
+    return _kb_view()
 
 
 @app.get("/api/applications")
@@ -198,6 +280,11 @@ def regenerate(app_id: str, body: RegenerateIn):
     except llm.LLMError as exc:
         raise HTTPException(502, str(exc))
     return {"section": body.section, "value": value}
+
+
+@app.post("/api/check")
+def check(body: CheckIn):
+    return {"warnings": checks.check_cv(body.cv, ingest.build_corpus())}
 
 
 @app.post("/api/render")

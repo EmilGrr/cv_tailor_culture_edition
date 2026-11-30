@@ -3,18 +3,16 @@ import io
 import pytest
 from fastapi.testclient import TestClient
 
-from app import llm
+from app import llm, storage
 from app.main import app
-from app.models import Draft
 
 client = TestClient(app)
+POSTING = "Producent till Exempelmuseet\n- erfarenhet av att producera utställningar\n" + "Vi söker en producent. " * 3
 
-DRAFT = Draft.model_validate(
-    {
-        "analysis": {"title": "Producent", "employer": "Exempelmuseet", "language": "sv", "requirements": [], "keywords": []},
-        "cv": {"language": "sv", "contact": {"name": "Anna Exempel"}, "summary": "Producent."},
-    }
-)
+
+@pytest.fixture
+def fake_model(monkeypatch):
+    monkeypatch.setenv("CV_FAKE_LLM", "1")
 
 
 def _add_note():
@@ -53,12 +51,13 @@ def test_fetch_job_error_is_422():
     assert client.post("/api/job/fetch", json={"url": "ftp://x"}).status_code == 422
 
 
-def test_draft_edit_and_reload_flow(monkeypatch):
+def test_analyse_compose_edit_and_reload_flow(fake_model):
     _add_note()
-    monkeypatch.setattr(llm, "bedrock_complete", lambda s, u: "unused")
-    monkeypatch.setattr(llm, "draft_cv", lambda job, corpus, complete=None: DRAFT)
-    created = client.post("/api/draft", json={"job_text": "Vi söker en producent. " * 5}).json()
-    assert created["title"] == "Producent - Exempelmuseet" and created["template"] == "classic"
+    analysed = client.post("/api/analyse", json={"job_text": POSTING}).json()["application"]
+    assert analysed["title"] == "Producent - Exempelmuseet" and analysed["stage"] == "match"
+    assert analysed["requests"][0]["text"] == "erfarenhet av att producera utställningar"
+    created = client.post(f"/api/applications/{analysed['id']}/compose").json()
+    assert created["stage"] == "edit" and created["template"] == "classic" and created["cv"]["summary"]
 
     cv = created["cv"]
     cv["summary"] = "Redigerad."
@@ -69,19 +68,22 @@ def test_draft_edit_and_reload_flow(monkeypatch):
     assert client.delete(f"/api/applications/{created['id']}").status_code == 204
 
 
-def test_draft_without_sources_gives_502():
-    response = client.post("/api/draft", json={"job_text": "Vi söker en producent. " * 5})
+def test_analyse_without_sources_gives_502():
+    response = client.post("/api/analyse", json={"job_text": POSTING})
     assert response.status_code == 502 and "source" in response.json()["detail"]
 
 
-def test_draft_rejects_short_job_text():
-    assert client.post("/api/draft", json={"job_text": "hi"}).status_code == 422
+def test_analyse_rejects_short_job_text():
+    assert client.post("/api/analyse", json={"job_text": "hi"}).status_code == 422
+
+
+def test_compose_unknown_application_is_404():
+    assert client.post("/api/applications/abcdef12/compose").status_code == 404
 
 
 def test_regenerate_section(monkeypatch):
     _add_note()
-    monkeypatch.setattr(llm, "draft_cv", lambda job, corpus, complete=None: DRAFT)
-    created = client.post("/api/draft", json={"job_text": "Vi söker en producent. " * 5}).json()
+    created = storage.create_application({"title": "t", "job_text": POSTING, "cv": {"summary": "Producent."}})
     monkeypatch.setattr(llm, "bedrock_complete", lambda s, u: '{"summary": "Ny text."}')
     response = client.post(
         f"/api/applications/{created['id']}/regenerate",

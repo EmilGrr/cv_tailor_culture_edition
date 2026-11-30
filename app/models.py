@@ -90,6 +90,37 @@ class Draft(BaseModel):
     cv: CV
 
 
+# ---------- Phase 1: the posting split into requests, matched against knowledge-base cards ----------
+
+class Match(BaseModel):
+    card: str
+    strength: Literal["direct", "partial"] = "direct"
+
+
+class Request(BaseModel):
+    id: str = ""
+    text: str
+    kind: str = "krav"  # krav, merit, quality or task
+    matches: list[Match] = Field(default_factory=list)
+    selected: list[str] = Field(default_factory=list)  # picked card ids
+    question: str = ""
+    edits: dict[str, str] = Field(default_factory=dict)  # card id -> wording for this application
+    added: list[str] = Field(default_factory=list)  # the applicant's own texts
+
+
+class PostingAnalysis(BaseModel):
+    title: str = ""
+    employer: str = ""
+    language: Literal["sv", "en"] = "sv"
+    keywords: list[str] = Field(default_factory=list)
+    do_not_send: list[str] = Field(default_factory=list)
+
+
+class Analysis(BaseModel):
+    analysis: PostingAnalysis
+    requests: list[Request] = Field(default_factory=list)
+
+
 # Sections the user can regenerate individually, mapped to their CV field.
 REGENERABLE_SECTIONS = (
     "summary",

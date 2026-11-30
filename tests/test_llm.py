@@ -5,33 +5,23 @@ import pytest
 from app import llm
 from app.llm import LLMError
 
-VALID_DRAFT = {
-    "analysis": {
-        "title": "Producent",
-        "employer": "Exempelmuseet",
-        "language": "sv",
-        "requirements": [{"text": "Erfarenhet av produktion", "evidence": "Producerade 12 utställningar", "source": "cv.pdf"}],
-        "keywords": ["publik"],
-    },
-    "cv": {
-        "language": "sv",
-        "summary": "Producent.",
-        "experience": [{"role": "Producent", "employer": "Exempelmuseet", "bullets": [{"text": "Producerade 12 utställningar", "source": "cv.pdf"}]}],
-    },
+VALID_CV = {
+    "language": "sv",
+    "summary": "Producent.",
+    "experience": [{"role": "Producent", "employer": "Exempelmuseet", "bullets": [{"text": "Producerade 12 utställningar", "source": "cv.pdf"}]}],
 }
 
 
-def test_draft_cv_retries_when_cv_is_incomplete():
-    incomplete = {**VALID_DRAFT, "cv": {"language": "sv", "summary": "Har femdubblat...", "experience": []}}
-    replies = iter([json.dumps(incomplete), json.dumps(VALID_DRAFT)])
+def test_compose_cv_retries_when_cv_is_incomplete():
+    replies = iter([json.dumps({"language": "sv", "summary": "Har femdubblat...", "experience": []}), json.dumps(VALID_CV)])
     calls = []
 
     def complete(system, user):
         calls.append(user)
         return next(replies)
 
-    assert llm.draft_cv("job", "corpus", complete=complete).cv.experience
-    assert len(calls) == 2 and "no experience or projects" in calls[1]
+    assert llm.compose_cv("job", "material", complete=complete).experience
+    assert len(calls) == 2 and "no experience, projects or education" in calls[1]
 
 
 def test_extract_json_ignores_surrounding_prose_and_fences():
@@ -43,43 +33,52 @@ def test_extract_json_without_object():
         llm.extract_json("no json here")
 
 
-def test_draft_cv_parses_valid_response():
-    draft = llm.draft_cv("job", "corpus", complete=lambda s, u: json.dumps(VALID_DRAFT))
-    assert draft.cv.summary == "Producent." and draft.analysis.requirements[0].source == "cv.pdf"
-
-
-def test_draft_cv_sends_job_and_corpus():
+def test_compose_cv_accepts_a_wrapped_cv_and_sends_job_and_material():
     seen = {}
 
     def complete(system, user):
         seen["system"], seen["user"] = system, user
-        return json.dumps(VALID_DRAFT)
+        return json.dumps({"cv": VALID_CV})
 
-    llm.draft_cv("THE JOB", "THE CORPUS", complete=complete)
-    assert "THE JOB" in seen["user"] and "THE CORPUS" in seen["user"]
-    assert "ONLY facts" in seen["system"]
+    assert llm.compose_cv("THE JOB", "THE MATERIAL", complete=complete).summary == "Producent."
+    assert "THE JOB" in seen["user"] and "THE MATERIAL" in seen["user"]
+    assert "ONLY facts" in seen["system"] and "picked material" in seen["system"]
 
 
-def test_draft_cv_retries_once_on_malformed_json():
-    replies = iter(["not json", json.dumps(VALID_DRAFT)])
+def test_compose_cv_retries_once_on_malformed_json():
+    replies = iter(["not json", json.dumps(VALID_CV)])
     calls = []
 
     def complete(system, user):
         calls.append(user)
         return next(replies)
 
-    assert llm.draft_cv("job", "corpus", complete=complete).cv.summary == "Producent."
+    assert llm.compose_cv("job", "material", complete=complete).summary == "Producent."
     assert len(calls) == 2 and "could not be parsed" in calls[1]
 
 
-def test_draft_cv_fails_after_second_bad_response():
+def test_compose_cv_fails_after_second_bad_response():
     with pytest.raises(LLMError, match="invalid JSON twice"):
-        llm.draft_cv("job", "corpus", complete=lambda s, u: "still not json")
+        llm.compose_cv("job", "material", complete=lambda s, u: "still not json")
 
 
-def test_draft_cv_requires_sources():
-    with pytest.raises(LLMError, match="at least one source"):
-        llm.draft_cv("job", "  ", complete=lambda s, u: "")
+def test_analyse_posting_needs_requests():
+    good = {"analysis": {"title": "Producent"}, "requests": [{"text": "Budgetansvar", "matches": [{"card": "c1"}]}]}
+    replies = iter([json.dumps({"analysis": {}, "requests": []}), json.dumps(good)])
+    result = llm.analyse_posting("job", "kb", complete=lambda s, u: next(replies))
+    assert result.requests[0].text == "Budgetansvar" and result.requests[0].matches[0].strength == "direct"
+
+
+def test_ingest_source_returns_operations():
+    seen = {}
+
+    def complete(system, user):
+        seen["user"] = user
+        return json.dumps({"operations": [{"op": "add_card", "topic": "t1", "text": "X"}, "junk"]})
+
+    ops = llm.ingest_source("THE KB", "cv.pdf", "THE TEXT", complete=complete)
+    assert ops == [{"op": "add_card", "topic": "t1", "text": "X"}]
+    assert "THE KB" in seen["user"] and "DOCUMENT: cv.pdf" in seen["user"] and "THE TEXT" in seen["user"]
 
 
 def test_regenerate_section_returns_validated_value(sample_cv):

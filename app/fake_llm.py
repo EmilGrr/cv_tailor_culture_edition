@@ -148,7 +148,11 @@ def _norm(text: str) -> str:
 
 def _sources(corpus_text: str) -> list[tuple[str, str]]:
     parts = re.split(r"=== SOURCE: (.+?) ===\n", corpus_text)
-    return [(parts[i], _norm(parts[i + 1])) for i in range(1, len(parts) - 1, 2)]
+    found = [(parts[i], _norm(parts[i + 1])) for i in range(1, len(parts) - 1, 2)]
+    if found:
+        return found
+    # Phase-2 material lines: "- [topic header | källor: names] text"
+    return [(m.group(1).strip(), _norm(m.group(2))) for m in re.finditer(r"\| källor: ([^\]]*)\] (.+)", corpus_text)]
 
 
 def _source_for(key: str, sources: list[tuple[str, str]]) -> str:
@@ -254,5 +258,67 @@ def _section(user: str) -> str:
     return json.dumps({section: values[section]}, ensure_ascii=False)
 
 
+# ---------- Knowledge base: ingestion and posting analysis ----------
+
+_CARD = re.compile(r"^- \[(c[0-9a-f]+)\] (.+)$", re.M)
+_STOP = {"och", "med", "för", "som", "till", "från", "eller", "inom", "efter", "under", "about", "with", "from"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-zåäöéü]+", text.lower()) if len(w) > 4 and w not in _STOP}
+
+
+def _ingest(user: str) -> str:
+    """One card per meaningful line of the document; lines already in the knowledge base are confirmed."""
+    existing = {_norm(text): cid for cid, text in _CARD.findall(user)}
+    doc = re.search(r"DOCUMENT: (.+?)\n-----\n(.*)\n-----", user, re.S)
+    name, text = (doc.group(1), doc.group(2)) if doc else ("Dokument", "")
+    ops = [{"op": "add_topic", "key": "new1", "kind": "other", "title": name}]
+    seen = set()
+    for line in text.splitlines():
+        line = _norm(line.strip(" -•*#\t"))
+        if len(line.split()) < 3 or line in seen:
+            continue
+        seen.add(line)
+        if line in existing:
+            ops.append({"op": "confirm_card", "card": existing[line]})
+        else:
+            ops.append({"op": "add_card", "topic": "new1", "text": line})
+        if len(ops) > 40:
+            break
+    return json.dumps({"operations": ops}, ensure_ascii=False)
+
+
+def _analyse(user: str) -> str:
+    """Requests from the posting's list lines; cards matched on shared words."""
+    job = re.search(r"JOB POSTING\n-----\n(.*?)\n-----", user, re.S)
+    job_text = job.group(1) if job else ""
+    cards = _CARD.findall(user)
+    requests, kind = [], "krav"
+    for line in job_text.splitlines():
+        stripped = line.strip()
+        if re.search(r"meriter|merit", stripped, re.I) and not stripped.startswith(("-", "•")):
+            kind = "merit"
+        if not stripped.startswith(("-", "•")):
+            continue
+        text = stripped.lstrip("-• ").strip()
+        scored = sorted(((len(_words(text) & _words(c)), cid) for cid, c in cards), reverse=True)
+        matches = [{"card": cid, "strength": "direct" if n >= 2 else "partial"} for n, cid in scored[:4] if n >= 1]
+        selected = [m["card"] for m in matches if m["strength"] == "direct"][:1]
+        question = "" if selected else f"Har du erfarenhet av detta: {text}?"
+        requests.append({"text": text, "kind": kind, "matches": matches, "selected": selected, "question": question})
+    if not requests:
+        requests = [{"text": _norm(job_text)[:80], "kind": "krav", "matches": [], "selected": [], "question": ""}]
+    title, employer = _title_and_employer(job_text)
+    analysis = {"title": title, "employer": employer, "language": _language(job_text), "keywords": [], "do_not_send": []}
+    return json.dumps({"analysis": analysis, "requests": requests}, ensure_ascii=False)
+
+
 def complete(system: str, user: str) -> str:
-    return _section(user) if system.startswith("You rewrite ONE section") else _draft(user)
+    if system.startswith("You rewrite ONE section"):
+        return _section(user)
+    if system.startswith("You maintain a knowledge base"):
+        return _ingest(user)
+    if system.startswith("You analyse a job posting"):
+        return _analyse(user)
+    return _draft(user)

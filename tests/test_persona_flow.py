@@ -50,10 +50,21 @@ def add_note():
     ).json()
 
 
-def draft(posting=SV_POSTING):
-    response = client.post("/api/draft", json={"job_text": posting})
+def analyse(posting=SV_POSTING) -> dict:
+    response = client.post("/api/analyse", json={"job_text": posting})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def compose(app_id: str) -> dict:
+    response = client.post(f"/api/applications/{app_id}/compose")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def draft(posting=SV_POSTING) -> dict:
+    """Phase 1 with the suggested picks, then phase 2."""
+    return compose(analyse(posting)["application"]["id"])
 
 
 def pdf_text(cv, template="classic") -> str:
@@ -78,37 +89,88 @@ def test_demo_seed_loads_files_and_note():
     assert kinds == ["file"] * 4 + ["note"]
 
 
-def test_swedish_draft_from_persona_sources():
+def test_analysis_ingests_documents_then_splits_the_posting():
     upload()
     add_note()
-    app_ = draft()
-    cv, analysis = app_["cv"], app_["analysis"]
-    assert app_["title"] == "Kulturproducent - Stadsmuseet i Nordhamn"
-    assert cv["language"] == "sv" and cv["contact"]["name"] == "Maja Lindqvist"
+    result = analyse()
+    assert sorted(result["ingestion"]["ingested"]) == sorted([p.name for p in PERSONA_FILES] + ["Anteckning"])
+    app_ = result["application"]
+    assert app_["stage"] == "match" and app_["title"] == "Kulturproducent - Stadsmuseet i Nordhamn"
 
-    known = {s["name"] for s in client.get("/api/sources").json()}
-    bullets = [b for e in cv["experience"] for b in e["bullets"]]
-    assert len(bullets) == 9 and all(b["source"] in known for b in bullets), "every bullet traces to a document"
-    assert next(b for b in bullets if "fem projektmedarbetare" in b["text"])["source"] == "Anteckning"
-    assert all(p["source"] in known for p in cv["projects"])
+    kb = client.get("/api/kb").json()
+    assert kb["pending"] == [] and kb["topics"]
+    cards = {c["id"]: c for t in kb["topics"] for c in t["cards"]}
+    assert all(c["sources"] for c in cards.values()), "every fact traces to a document"
 
-    by_text = {r["text"]: r for r in analysis["requirements"]}
-    assert by_text["Budgetansvar"]["source"] == "CV_Maja_Lindqvist.docx"
-    assert by_text["Erfarenhet av digitala format och VR"]["evidence"] == "", "unsupported requirement is flagged"
-    assert cv["gaps_and_questions"] and cv["left_out"]
+    requests = app_["requests"]
+    assert [r["kind"] for r in requests] == ["krav"] * 5 + ["merit"] * 2
+    assert all(m["card"] in cards for r in requests for m in r["matches"])
+    assert all(set(r["selected"]) <= {m["card"] for m in r["matches"]} for r in requests)
+    assert any(r["selected"] for r in requests)
+
+    # A second analysis only ingests what is new.
+    assert analyse()["ingestion"]["ingested"] == []
 
 
-def test_missing_documents_show_up_as_missing_sources():
+def test_compose_uses_the_picks_and_stores_added_texts_for_the_next_ingestion():
     upload([demo.PERSONA_DIR / "Om_mig.md"])
-    cv = draft()["cv"]
-    sources = {b["text"]: b["source"] for e in cv["experience"] for b in e["bullets"]}
-    assert sources["Införde teckenspråkstolkade visningar och lättläst information."] == "Om_mig.md"
-    assert sources["Ansvarar för en projektbudget på 2,4 Mkr, inklusive ansökningar om projektmedel."] == ""
-    assert sum(1 for s in sources.values() if s == "") >= 6
+    app_ = analyse()["application"]
+    requests = app_["requests"]
+    empty = next(r for r in requests if not r["selected"])
+    empty["added"] = ["Ledde en VR-workshop för 30 deltagare på Kulturhuset Hamnen 2024."]
+    picked = next(r for r in requests if r["selected"])
+    picked["edits"] = {picked["selected"][0]: "Omformulerad fakta för just den här ansökan."}
+    assert client.put(f"/api/applications/{app_['id']}/requests", json={"requests": requests}).status_code == 200
+
+    composed = compose(app_["id"])
+    assert composed["stage"] == "edit" and composed["cv"]["contact"]["name"] == "Maja Lindqvist"
+    evidence = {r["text"]: r["evidence"] for r in composed["analysis"]["requirements"]}
+    assert "VR-workshop" in evidence[empty["text"]]
+    assert evidence[picked["text"]].startswith("Omformulerad fakta")
+
+    added = [s for s in client.get("/api/sources").json() if s["name"].startswith("Tillägg:")]
+    assert len(added) == 1
+    text = client.get(f"/api/sources/{added[0]['id']}").json()["text"]
+    assert "VR-workshop" in text and "Omformulerad fakta" in text and f"Krav: {empty['text']}" in text
+    assert client.get("/api/kb").json()["pending"] == [added[0]["name"]]
+
+    # The next analysis merges the additions into the knowledge base first.
+    assert analyse()["ingestion"]["ingested"] == [added[0]["name"]]
+    facts = [c["text"] for t in client.get("/api/kb").json()["topics"] for c in t["cards"]]
+    assert any("VR-workshop" in f for f in facts)
+
+    # Composing again updates the same additions document instead of adding another.
+    compose(app_["id"])
+    assert len([s for s in client.get("/api/sources").json() if s["name"].startswith("Tillägg:")]) == 1
 
 
-def test_draft_requires_sources():
-    response = client.post("/api/draft", json={"job_text": SV_POSTING})
+def test_deleting_a_document_removes_its_facts():
+    upload()
+    analyse()
+    om_mig = next(s for s in client.get("/api/sources").json() if s["name"] == "Om_mig.md")
+    client.delete(f"/api/sources/{om_mig['id']}")
+    kb = client.post("/api/kb/ingest").json()
+    assert kb["ingestion"]["removed"] > 0
+    assert all("Om_mig.md" not in c["sources"] for t in kb["topics"] for c in t["cards"])
+
+
+def test_knowledge_base_facts_can_be_edited_deleted_and_rebuilt():
+    upload([demo.PERSONA_DIR / "Om_mig.md"])
+    kb = client.post("/api/kb/ingest").json()
+    first = kb["topics"][0]["cards"][0]
+    edited = client.put(f"/api/kb/cards/{first['id']}", json={"text": "Skarpare formulering."}).json()
+    assert edited["topics"][0]["cards"][0]["text"] == "Skarpare formulering."
+    assert edited["log"][0]["source"] == "You"
+    count = sum(len(t["cards"]) for t in edited["topics"])
+    after_delete = client.delete(f"/api/kb/cards/{first['id']}").json()
+    assert sum(len(t["cards"]) for t in after_delete["topics"]) == count - 1
+    assert client.put("/api/kb/cards/cffffff", json={"text": "x"}).status_code == 404
+    rebuilt = client.post("/api/kb/rebuild").json()
+    assert sum(len(t["cards"]) for t in rebuilt["topics"]) == count
+
+
+def test_analysis_requires_sources():
+    response = client.post("/api/analyse", json={"job_text": SV_POSTING})
     assert response.status_code == 502 and "at least one source" in response.json()["detail"]
 
 
@@ -141,7 +203,7 @@ def test_edit_regenerate_and_reload():
     experience = client.post(
         f"/api/applications/{app_['id']}/regenerate", json={"cv": cv, "section": "experience", "instruction": ""}
     ).json()["value"]
-    assert experience[0]["employer"] == "Kulturhuset Hamnen" and experience[0]["bullets"][0]["source"]
+    assert experience[0]["employer"] == "Kulturhuset Hamnen" and experience[0]["bullets"]
 
     cv["summary"] = regenerated["value"]
     cv["experience"][0]["bullets"][0]["text"] = "Egen formulering."

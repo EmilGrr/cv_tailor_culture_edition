@@ -86,6 +86,8 @@ def _join(parts, sep=", "):
 def _period(start: str, end: str, present: str) -> str:
     if start and not end:
         return f"{start} – {present}"
+    if start.strip() == end.strip():
+        return start  # a placement within one term: "vt 2025", not "vt 2025 – vt 2025"
     return _join([start, end], " – ")
 
 

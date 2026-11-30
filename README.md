@@ -20,10 +20,11 @@ Open http://127.0.0.1:8000.
 
 ## Use
 
-1. **About me** (top tab): upload PDF, DOCX, TXT or Markdown files, or write notes directly. Do this once, then keep it up to date.
-2. **Job posting** (start page): paste the text or fetch it from a link, then draft the CV. You land in the editor.
-3. **Edit**: change any text, regenerate a section with AI, or remove a section (it can be added back from the bar under the sections). Contact details always stay. Under "Missing details", **Add details** opens About me with the questions to answer; answers are saved as a note and the answered questions disappear.
-4. **PDF**: pick a template, the PDF is typeset automatically, then download it.
+1. **About me** (top tab): upload PDF, DOCX, TXT or Markdown files, or write notes directly. Do this once, then keep it up to date. Your documents are merged into a **knowledge base** of short facts (shown under your documents), where you can edit or delete any fact. New or changed documents are merged automatically before each analysis, or with **Update now**.
+2. **Job posting** (start page): paste the text or fetch it from a link, then **Analyse posting**.
+3. **Pick evidence**: each thing the posting asks for is on the right, the matching facts from your knowledge base on the left. Tick one or more per request, reword a fact for this application, or add your own text (also where something already matches). Then **Write CV**. Your own and reworded texts are saved as a document ("Tillägg: ...") and merged into the knowledge base before the next analysis. See [docs/knowledge-base-flow.md](docs/knowledge-base-flow.md).
+4. **Edit**: change any text, regenerate a section with AI, or remove a section (it can be added back from the bar under the sections). Contact details always stay. Under "Missing details", **Add details** opens About me with the questions to answer; answers are saved as a note and the answered questions disappear. "Check before sending" lists local warnings: numbers that are not in your sources, a dropped "ca"/"ungefär" in the summary, bullets over 22 words and facts stated twice.
+5. **PDF**: pick a template, the PDF is typeset automatically, then download it. If it runs over one page, **Fit to one page** switches to the Compact template.
 
 Earlier applications are listed on the start page. Data is stored in `data\` (git-ignored).
 

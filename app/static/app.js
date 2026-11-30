@@ -61,7 +61,7 @@ async function busy(btn, fn) {
 }
 
 /* ---------- Navigation ---------- */
-const VIEWS = ["new", "edit", "pdf", "about"];
+const VIEWS = ["new", "match", "edit", "pdf", "about"];
 let A = null;               // the open application
 let lastAppView = "new";
 
@@ -74,9 +74,11 @@ function go(view) {
   $("#stepper").hidden = !isApp;
   document.querySelectorAll(".step").forEach((s) => {
     s.classList.toggle("is-active", s.dataset.view === view);
-    s.disabled = s.dataset.view !== "new" && !A;
+    const needsCv = s.dataset.view === "edit" || s.dataset.view === "pdf";
+    s.disabled = s.dataset.view !== "new" && (!A || (needsCv && A.stage === "match"));
   });
-  const hash = view === "about" ? "#about" : view === "new" ? "" : `#app/${A.id}` + (view === "pdf" ? "/pdf" : "");
+  const suffix = view === "pdf" ? "/pdf" : view === "match" ? "/match" : "";
+  const hash = view === "about" ? "#about" : view === "new" ? "" : `#app/${A.id}` + suffix;
   history.replaceState(null, "", location.pathname + hash);
   window.scrollTo({ top: 0 });
 }
@@ -118,6 +120,7 @@ async function loadSources() {
     return;
   }
   list.replaceChildren(...sources.map(sourceItem));
+  loadKb().catch(() => {});
 }
 
 function sourceItem(src) {
@@ -204,16 +207,176 @@ $("#draft-btn").addEventListener("click", (e) =>
       return banner("Tell the tool about yourself first: add a CV or a note.", "error", { label: "Go to About me", fn: () => go("about") });
     }
     try {
-      const app = await api("/draft", sendJson("POST", { job_text: $("#job-text").value, job_url: $("#job-url").value }));
+      const { application, ingestion } = await api("/analyse", sendJson("POST", { job_text: $("#job-text").value, job_url: $("#job-url").value }));
       $("#job-text").value = "";
       $("#job-url").value = "";
-      app.cv.hidden_sections = [...new Set([...(app.cv.hidden_sections || []), ...rememberedHidden()])];
       await loadSaved();
-      openApp(app, "edit");
-      saveNow();
+      await openApp(application, "match");
+      if (ingestion.ingested.length) banner(`Knowledge base updated from ${ingestion.ingested.length} document(s) before reading the posting.`, "ok");
+      loadKb();
     } catch (err) { banner(err.message); }
   })
 );
+
+/* ---------- Pick evidence (phase 1) ---------- */
+const KIND_LABEL = { krav: "Required", merit: "Merit", quality: "Quality", task: "Task" };
+let kbCards = {};          // card id -> { text, header, sources }
+let reqTimer = null;
+
+async function loadKbCards() {
+  const view = await api("/kb");
+  kbCards = {};
+  for (const t of view.topics) for (const c of t.cards) kbCards[c.id] = { ...c, header: t.header };
+  return view;
+}
+
+function scheduleRequestsSave() {
+  clearTimeout(reqTimer);
+  reqTimer = setTimeout(saveRequests, 600);
+}
+async function saveRequests() {
+  clearTimeout(reqTimer);
+  if (!A) return;
+  try { await api(`/applications/${A.id}/requests`, sendJson("PUT", { requests: A.requests })); }
+  catch (e) { banner("Could not save your picks: " + e.message); }
+}
+
+function cardChoice(r, m) {
+  const c = kbCards[m.card];
+  if (!c) return null;   // deleted from the knowledge base since the analysis
+  const checked = r.selected.includes(m.card);
+  const box = h("input", { type: "checkbox", checked, onchange: (e) => {
+    r.selected = e.target.checked ? [...r.selected, m.card] : r.selected.filter((x) => x !== m.card);
+    item.classList.toggle("on", e.target.checked);
+    scheduleRequestsSave();
+  } });
+  const editSlot = h("div");
+  const showEditor = () => {
+    const ta = h("textarea", { rows: 2, oninput: (e) => { r.edits[m.card] = e.target.value; scheduleRequestsSave(); } });
+    ta.value = r.edits[m.card] ?? c.text;
+    editSlot.replaceChildren(ta,
+      h("button", { class: "link-btn", type: "button", onclick: () => {
+        delete r.edits[m.card]; editSlot.replaceChildren(); scheduleRequestsSave();
+      } }, "Use the original wording"));
+    autosize(ta);
+  };
+  const item = h("div", { class: "pick" + (checked ? " on" : "") },
+    h("label", { class: "pick-main" }, box,
+      h("span", {}, c.text,
+        m.strength === "partial" ? h("span", { class: "tag partial", title: "Related evidence, not exactly what is asked" }, "partial") : null,
+        h("small", {}, [c.header, c.sources.join(", ")].filter(Boolean).join(" · ")))),
+    h("button", { class: "link-btn", type: "button", onclick: showEditor }, "Reword for this CV"),
+    editSlot);
+  if (r.edits[m.card] != null) showEditor();
+  return item;
+}
+
+function addedText(r, i, row) {
+  const ta = h("textarea", { rows: 2, placeholder: r.question || "Describe what you did, with numbers and periods if you have them. Only what is true.",
+    oninput: (e) => { r.added[i] = e.target.value; scheduleRequestsSave(); } });
+  ta.value = r.added[i];
+  return h("div", { class: "pick own on" }, ta,
+    h("button", { class: "icon-btn", type: "button", "aria-label": "Remove this text", onclick: () => {
+      r.added.splice(i, 1); scheduleRequestsSave(); renderRequestRow(r);
+    } }, "✕"));
+}
+
+function renderRequestRow(r) {
+  r.selected = r.selected || []; r.edits = r.edits || {}; r.added = r.added || [];
+  const row = document.getElementById("req-" + r.id) || h("div", { class: "match-row", id: "req-" + r.id });
+  const picks = r.matches.map((m) => cardChoice(r, m)).filter(Boolean);
+  const left = h("div", { class: "match-left" },
+    picks.length ? picks : h("p", { class: "hint none" }, "Nothing in your knowledge base matches this."),
+    ...r.added.map((_, i) => addedText(r, i, row)),
+    h("button", { class: "btn small ghost", type: "button", onclick: () => {
+      r.added.push(""); renderRequestRow(r);
+      const tas = row.querySelectorAll(".own textarea"); tas[tas.length - 1].focus();
+    } }, "+ Add your own text"));
+  const right = h("div", { class: "match-right" },
+    h("span", { class: "tag kind-" + r.kind }, KIND_LABEL[r.kind] || r.kind),
+    h("p", { class: "req-text" }, r.text),
+    !picks.length && r.question ? h("p", { class: "hint" }, r.question) : null);
+  row.replaceChildren(left, right);
+  return row;
+}
+
+async function renderMatch() {
+  if (!A || !A.requests.length) return;
+  await loadKbCards();
+  $("#match-title").textContent = A.title || "";
+  const dont = (A.posting && A.posting.do_not_send) || [];
+  $("#match-dont").hidden = !dont.length;
+  $("#match-dont").textContent = dont.length ? "The posting asks you not to send: " + dont.join(", ") + "." : "";
+  $("#match-rows").replaceChildren(...A.requests.map(renderRequestRow));
+}
+
+document.querySelectorAll(".compose-btn").forEach((b) => b.addEventListener("click", (e) =>
+  busy(e.currentTarget, async () => {
+    if (A.stage !== "match" && !confirm("Write the CV again from these picks? This replaces the current CV text.")) return;
+    try {
+      await saveRequests();
+      const app = await api(`/applications/${A.id}/compose`, { method: "POST" });
+      app.cv.hidden_sections = [...new Set([...(app.cv.hidden_sections || []), ...rememberedHidden()])];
+      await openApp(app, "edit");
+      saveNow();
+      loadSources();
+    } catch (err) { banner(err.message); }
+  })
+));
+
+/* ---------- Knowledge base (About me) ---------- */
+async function loadKb(view = null) {
+  view = view || (await loadKbCards());
+  const cards = view.topics.reduce((n, t) => n + t.cards.length, 0);
+  $("#kb-count").textContent = cards ? `(${cards} facts)` : "";
+  $("#kb-pending").textContent = view.pending.length
+    ? `${view.pending.length} document(s) not merged yet: ${view.pending.join(", ")}`
+    : "Up to date.";
+  $("#kb-topics").replaceChildren(...(view.topics.length ? view.topics.map(kbTopic)
+    : [h("p", { class: "empty-state" }, "Empty. It is built from your documents when you analyse a posting, or with Update now.")]));
+  $("#kb-log").replaceChildren(...view.log.map((entry) =>
+    h("li", {}, h("span", {}, h("b", {}, entry.source || "Cleanup"), " · ", entry.at.replace("T", " ").slice(0, 16),
+      h("small", {}, entry.changes.slice(0, 6).join(" | ") + (entry.changes.length > 6 ? ` | +${entry.changes.length - 6} more` : ""))))));
+}
+
+function kbTopic(t) {
+  return h("div", { class: "panel kb-topic" },
+    h("h3", {}, t.header, h("span", { class: "tag" }, t.kind)),
+    h("ul", { class: "kb-cards" }, ...t.cards.map((c) => {
+      const li = h("li");
+      const show = () => li.replaceChildren(
+        h("span", {}, c.text, h("small", {}, c.sources.join(", "))),
+        h("button", { class: "link-btn", type: "button", onclick: edit }, "Edit"),
+        h("button", { class: "icon-btn", type: "button", "aria-label": "Delete fact", onclick: async () => {
+          if (!confirm(`Delete this fact from the knowledge base?\n\n${c.text}`)) return;
+          try { loadKb(await api("/kb/cards/" + c.id, { method: "DELETE" })); } catch (e) { banner(e.message); }
+        } }, "✕"));
+      const edit = () => {
+        const ta = h("textarea", { rows: 2 });
+        ta.value = c.text;
+        li.replaceChildren(ta, h("div", { class: "row-actions" },
+          h("button", { class: "btn small", type: "button", onclick: async () => {
+            try { loadKb(await api("/kb/cards/" + c.id, sendJson("PUT", { text: ta.value }))); } catch (e) { banner(e.message); }
+          } }, "Save"),
+          h("button", { class: "link-btn", type: "button", onclick: show }, "Cancel")));
+        autosize(ta);
+      };
+      show();
+      return li;
+    })));
+}
+
+$("#kb-ingest").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+  try {
+    const view = await api("/kb/ingest", { method: "POST" });
+    loadKb(view);
+    banner(view.ingestion.ingested.length ? `Merged ${view.ingestion.ingested.length} document(s) into the knowledge base.` : "Nothing new to merge.", "ok");
+  } catch (err) { banner(err.message); }
+}));
+$("#kb-rebuild").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+  if (!confirm("Rebuild the knowledge base from all documents? Your edits to facts are lost; the documents are kept.")) return;
+  try { loadKb(await api("/kb/rebuild", { method: "POST" })); banner("Knowledge base rebuilt.", "ok"); } catch (err) { banner(err.message); }
+}));
 
 /* ---------- Earlier applications ---------- */
 async function loadSaved() {
@@ -223,7 +386,7 @@ async function loadSaved() {
   list.replaceChildren(...items.map((a) =>
     h("li", {},
       h("button", { class: "open", type: "button", title: a.title, onclick: async () => {
-        try { openApp(await api("/applications/" + a.id), "edit"); } catch (e) { banner(e.message); }
+        try { await openApp(await api("/applications/" + a.id)); } catch (e) { banner(e.message); }
       } }, a.title || "Untitled"),
       h("button", { class: "icon-btn", type: "button", "aria-label": "Delete " + a.title, onclick: async () => {
         if (!confirm(`Delete "${a.title}"?`)) return;
@@ -280,11 +443,29 @@ async function saveNow() {
   try {
     await api("/applications/" + A.id, sendJson("PUT", { cv: A.cv, template: A.template, title: A.title }));
   } catch (e) { banner("Could not save: " + e.message); }
+  refreshChecks();
+}
+
+/* Local checks against your sources (numbers, lost "ca", long bullets, repeats). Warnings only. */
+let checkSeq = 0;
+async function refreshChecks() {
+  if (!A) return;
+  const seq = ++checkSeq;
+  let warnings = [];
+  try { warnings = (await api("/check", sendJson("POST", { cv: A.cv }))).warnings; } catch { return; }
+  if (seq !== checkSeq) return;
+  const panel = $("#checks-panel");
+  panel.hidden = !warnings.length;
+  panel.replaceChildren(h("h2", {}, "Check before sending"),
+    h("p", { class: "hint" }, "Compared with your sources in About me. Fix the text or ignore the warning if it is right."),
+    h("ul", { class: "q-list" }, ...warnings.map((w) => h("li", {}, h("span", {}, w)))));
 }
 const markEdited = () => scheduleSave();
 
-function openApp(app, view = "edit") {
+async function openApp(app, view = null) {
+  view = view || (app.stage === "match" ? "match" : "edit");
   A = app;
+  A.requests = A.requests || [];
   A.cv.hidden_sections = A.cv.hidden_sections || [];
   openSections.clear();
   $("#app-title").value = A.title || "";
@@ -292,6 +473,8 @@ function openApp(app, view = "edit") {
   renderEditor();
   renderSide();
   renderTemplates();
+  refreshChecks();
+  await renderMatch();
   go(view);
   if (view === "pdf") generatePdf();
 }
@@ -478,7 +661,7 @@ function renderSide() {
   $("#req-panel").hidden = !reqs.length;
   $("#req-panel").replaceChildren(h("h2", {}, "Requirements"), h("ul", { class: "req" }, ...reqs.map((r) =>
     h("li", {}, h("span", { class: "mark" + (r.evidence ? "" : " miss") }, r.evidence ? "✓" : "○"),
-      h("span", {}, r.text, h("small", {}, r.evidence ? `${r.evidence}${r.source ? " · " + r.source : ""}` : "No evidence found in your sources"))))));
+      h("span", {}, r.text, h("small", {}, r.evidence ? `${r.evidence}${r.source ? " · " + r.source : ""}` : "Nothing picked for this request"))))));
 
   const gaps = A.cv.gaps_and_questions || [];
   $("#gaps-panel").hidden = !gaps.length;
@@ -569,9 +752,15 @@ async function generatePdf() {
     status.textContent = "";
     const note = $("#pdf-note");
     note.hidden = blob.pages < 2;
-    note.textContent = blob.pages > 1
-      ? `The CV runs to ${blob.pages} pages. Two is fine, but for a single page try the Compact template or remove a section in Edit.`
-      : "";
+    const canFit = A.template !== "compact" && templates.some((t) => t.id === "compact");
+    note.replaceChildren(...(blob.pages < 2 ? [] : canFit
+      ? [`The CV runs to ${blob.pages} pages. Two is fine with five or more years of experience; earlier in a career, one page reads better. `,
+        h("button", { class: "btn small", type: "button", onclick: () => {
+          A.template = "compact";
+          renderTemplates();
+          generatePdf();
+        } }, "Fit to one page")]
+      : [`Even the Compact template needs ${blob.pages} pages. Two is fine with five or more years of experience; otherwise remove a section or shorten bullets in Edit.`]));
     const frame = $("#pdf-frame");
     frame.src = pdfUrl;
     frame.hidden = false;
@@ -591,9 +780,9 @@ $("#back-btn").addEventListener("click", () => go("edit"));
 /* ---------- Boot ---------- */
 async function boot() {
   await loadStatus();
-  const m = location.hash.match(/^#app\/([0-9a-f]{8})(\/pdf)?$/);
+  const m = location.hash.match(/^#app\/([0-9a-f]{8})(\/pdf|\/match)?$/);
   if (m) {
-    try { return openApp(await api("/applications/" + m[1]), m[2] ? "pdf" : "edit"); } catch { /* fall through */ }
+    try { return await openApp(await api("/applications/" + m[1]), m[2] ? m[2].slice(1) : null); } catch { /* fall through */ }
   }
   go(location.hash === "#about" ? "about" : "new");
 }

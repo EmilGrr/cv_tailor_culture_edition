@@ -19,9 +19,11 @@
   <nav class="stepper" id="stepper" aria-label="Application steps">
     <button class="step is-active" data-view="new"><span class="num">01</span><span class="lbl">Job posting</span></button>
     <span class="step-line"></span>
-    <button class="step" data-view="edit" disabled><span class="num">02</span><span class="lbl">Edit</span></button>
+    <button class="step" data-view="match" disabled><span class="num">02</span><span class="lbl">Pick evidence</span></button>
     <span class="step-line"></span>
-    <button class="step" data-view="pdf" disabled><span class="num">03</span><span class="lbl">PDF</span></button>
+    <button class="step" data-view="edit" disabled><span class="num">03</span><span class="lbl">Edit</span></button>
+    <span class="step-line"></span>
+    <button class="step" data-view="pdf" disabled><span class="num">04</span><span class="lbl">PDF</span></button>
   </nav>
 
   <main class="stage">
@@ -40,13 +42,30 @@
         </div>
         <label class="field"><span>Posting text</span><textarea id="job-text" rows="14" placeholder="Paste the full text of the posting here."></textarea></label>
         <div class="actions">
-          <button class="btn primary" id="draft-btn" type="button">Draft CV</button>
-          <span id="draft-hint" class="hint">Takes about a minute. You will land in the editor.</span>
+          <button class="btn primary" id="draft-btn" type="button">Analyse posting</button>
+          <span id="draft-hint" class="hint">Updates your knowledge base with new material first, then splits the posting into requests. You pick the evidence next.</span>
         </div>
       </div>
 
       <h2 class="list-title">Earlier applications</h2>
       <ul id="saved-list" class="saved-list"></ul>
+    </section>
+
+    <section id="view-match" class="view">
+      <header class="view-head compact">
+        <div class="head-row">
+          <div class="grow">
+            <p class="kicker">Pick your evidence</p>
+            <h1 id="match-title" class="match-title"></h1>
+          </div>
+          <button class="btn primary compose-btn" type="button">Write CV &rarr;</button>
+        </div>
+        <p class="lede">What the posting asks for is on the right, what your knowledge base holds is on the left. Tick what belongs in the CV (one or more per request), reword it for this application, or add your own text. Your own texts are added to the knowledge base.</p>
+        <p id="match-dont" class="hint" hidden></p>
+      </header>
+      <div class="match-head" aria-hidden="true"><span>From your knowledge base</span><span>The posting asks for</span></div>
+      <div id="match-rows" class="match-rows"></div>
+      <div class="actions end"><button class="btn primary compose-btn" type="button">Write CV &rarr;</button></div>
     </section>
 
     <section id="view-edit" class="view">
@@ -67,6 +86,7 @@
           <div class="actions end"><button class="btn primary to-pdf" type="button">Continue to PDF &rarr;</button></div>
         </div>
         <aside class="side" id="side">
+          <div class="panel" id="checks-panel" hidden></div>
           <div class="panel" id="req-panel"></div>
           <div class="panel" id="gaps-panel"></div>
           <div class="panel" id="left-panel"></div>
@@ -101,7 +121,7 @@
       <header class="view-head">
         <p class="kicker">About me</p>
         <h1>Your <em>source</em> material</h1>
-        <p class="lede">Old CVs, cover letters, notes. Every sentence in a draft is drawn from here, and nothing else.</p>
+        <p class="lede">Old CVs, cover letters, notes. They are merged into a knowledge base of short facts, and every sentence in a CV is drawn from there, and nothing else.</p>
       </header>
 
       <div class="panel qa-panel" id="qa-panel" hidden></div>
@@ -126,8 +146,20 @@
         </div>
       </div>
 
-      <h2 class="list-title">In the knowledge base <span id="source-count" class="count"></span></h2>
+      <h2 class="list-title">Your documents <span id="source-count" class="count"></span></h2>
       <ul id="source-list" class="source-list"></ul>
+
+      <div class="kb-head">
+        <h2 class="list-title">Knowledge base <span id="kb-count" class="count"></span></h2>
+        <div class="kb-actions">
+          <span id="kb-pending" class="hint"></span>
+          <button class="btn small" id="kb-ingest" type="button">Update now</button>
+          <button class="btn small ghost" id="kb-rebuild" type="button" title="Forget the knowledge base and build it again from all documents">Rebuild</button>
+        </div>
+      </div>
+      <p class="hint">Facts merged from your documents. Edit a fact to sharpen its wording, or delete it. Your documents stay unchanged.</p>
+      <div id="kb-topics" class="kb-topics"></div>
+      <details class="panel kb-log"><summary>Recent changes</summary><ul id="kb-log" class="q-list"></ul></details>
     </section>
   </main>
   <script src="app.js"></script>

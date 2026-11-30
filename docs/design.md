@@ -28,6 +28,9 @@ Privacy: job text and source contents are sent to Bedrock on every draft or rege
 - `app/ingest.py` — PDF/DOCX/MD/TXT → text, storage
 - `app/jobs.py` — URL fetch, HTML cleaning, pasted text
 - `app/llm.py` — only Bedrock client; prompts, schema validation, section regeneration
+- `app/kb.py`, `app/pipeline.py` — knowledge base and the two-phase flow (ingest → analyse and pick → compose); see `docs/knowledge-base-flow.md`, which replaces the one-shot draft described in "Architecture and data flow" above
+- `app/prompts.py` — ingest, analyse and compose prompts; `RULES` shared by compose and section rewrites; rules tested in `docs/cv-prompt-proposal.md`
+- `app/checks.py` — local warnings on a draft (numbers not in sources, lost qualifiers, long bullets, repeats)
 - `app/render.py` — JSON → LaTeX (escaping) → Tectonic → PDF
 - `app/templates/` — 2-3 `.tex` templates
 - `app/static/` — `index.html`, `style.css`, `app.js`; views: Job posting (start page), Edit, PDF, and an "About me" tab for sources

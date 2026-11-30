@@ -8,7 +8,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from . import prompts
 from .config import fake_llm_enabled, get_settings, has_aws_credentials
-from .models import CV, REGENERABLE_SECTIONS, Draft
+from .models import CV, REGENERABLE_SECTIONS, Analysis
 
 # A completion function takes (system prompt, user message) and returns the model's text.
 Complete = Callable[[str, str], str]
@@ -73,24 +73,50 @@ def _ask_for_json(complete: Complete, system: str, user: str, parse: Callable[[d
             raise LLMError(f"The model returned invalid JSON twice: {second_error}\n\n{raw_retry}") from second_error
 
 
-def _validated_draft(data: dict) -> Draft:
-    draft = Draft.model_validate(data)
-    cv = draft.cv
-    if not (cv.experience or cv.projects):
-        raise ValueError("The CV has no experience or projects. Write the complete CV.")
+def _validated_cv(data: dict) -> CV:
+    cv = CV.model_validate(data.get("cv", data))
+    if not (cv.experience or cv.projects or cv.education):
+        raise ValueError("The CV has no experience, projects or education. Write the complete CV.")
     if not cv.summary.strip() or "..." in cv.summary or "…" in cv.summary:
         raise ValueError("The summary is missing or unfinished. Write a complete summary.")
-    return draft
+    return cv
 
 
-def draft_cv(job_text: str, corpus: str, complete: Complete | None = None) -> Draft:
-    if not corpus.strip():
-        raise LLMError("Add at least one source document or note before drafting.")
+def ingest_source(kb_text: str, source_name: str, source_text: str, complete: Complete | None = None) -> list[dict]:
+    """Ask the model how to merge one source into the knowledge base. Returns operations for kb.apply_operations."""
+
+    def parse(data: dict) -> list[dict]:
+        ops = data.get("operations")
+        if not isinstance(ops, list):
+            raise ValueError('The JSON object needs an "operations" list.')
+        return [op for op in ops if isinstance(op, dict)]
+
     return _ask_for_json(
         complete or bedrock_complete,
-        prompts.SYSTEM_PROMPT,
-        prompts.draft_user_message(job_text, corpus),
-        _validated_draft,
+        prompts.INGEST_PROMPT,
+        prompts.ingest_user_message(kb_text, source_name, source_text),
+        parse,
+    )
+
+
+def analyse_posting(job_text: str, kb_text: str, complete: Complete | None = None) -> Analysis:
+    def parse(data: dict) -> Analysis:
+        result = Analysis.model_validate(data)
+        if not result.requests:
+            raise ValueError("No requests found. Split the posting into requests.")
+        return result
+
+    return _ask_for_json(
+        complete or bedrock_complete, prompts.ANALYSE_PROMPT, prompts.analyse_user_message(job_text, kb_text), parse
+    )
+
+
+def compose_cv(job_text: str, material: str, complete: Complete | None = None) -> CV:
+    return _ask_for_json(
+        complete or bedrock_complete,
+        prompts.COMPOSE_PROMPT,
+        prompts.compose_user_message(job_text, material),
+        _validated_cv,
     )
 
 
