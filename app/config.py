@@ -38,7 +38,11 @@ def _find_tectonic() -> str | None:
 def get_settings() -> Settings:
     return Settings(
         data_dir=Path(os.environ.get("CV_DATA_DIR", ROOT / "data")),
-        model_id=os.environ.get("BEDROCK_MODEL_ID", "eu.anthropic.claude-sonnet-5-5"),
+        model_id=(
+            os.environ.get("BEDROCK_MODEL_ID", "eu.anthropic.claude-sonnet-5-5")
+            if llm_backend() == "bedrock"
+            else os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
+        ),
         region=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "eu-north-1",
         tectonic=_find_tectonic(),
     )
@@ -56,3 +60,18 @@ def has_aws_credentials() -> bool:
     if os.environ.get("AWS_BEARER_TOKEN_BEDROCK"):
         return True
     return bool(os.environ.get("AWS_ACCESS_KEY_ID") and os.environ.get("AWS_SECRET_ACCESS_KEY"))
+
+
+def llm_backend() -> str:
+    """'claude-code' (headless Claude Code on your Claude subscription, the default) or 'bedrock'."""
+    return os.environ.get("LLM_BACKEND", "claude-code").strip().lower()
+
+
+def claude_cli() -> str | None:
+    return os.environ.get("CLAUDE_CLI") or shutil.which("claude")
+
+
+def llm_ready() -> bool:
+    if llm_backend() == "bedrock":
+        return has_aws_credentials()
+    return claude_cli() is not None

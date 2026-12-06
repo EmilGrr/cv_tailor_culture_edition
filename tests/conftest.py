@@ -17,6 +17,16 @@ def no_real_bedrock(monkeypatch):
     monkeypatch.setattr("app.llm.boto3.client", forbidden)
 
 
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Tests must not start a real claude process.")
+
+    monkeypatch.setattr("app.llm.subprocess.run", forbidden)
+    for name in ("LLM_BACKEND", "CLAUDE_MODEL", "CLAUDE_CLI", "BEDROCK_MODEL_ID"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def sample_cv() -> CV:
     return CV.model_validate(

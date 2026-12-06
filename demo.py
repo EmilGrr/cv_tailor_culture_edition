@@ -53,14 +53,16 @@ if __name__ == "__main__":
     import uvicorn
 
     from app import ingest
-    from app.config import fake_llm_enabled, has_aws_credentials
+    from app.config import fake_llm_enabled, llm_backend, llm_ready
 
-    if not fake_llm_enabled() and not has_aws_credentials():
-        raise SystemExit("No AWS credentials in .env. Add them, or run: uv run python demo.py --offline")
+    if not fake_llm_enabled() and not llm_ready():
+        if llm_backend() == "bedrock":
+            raise SystemExit("No AWS credentials in .env. Add them, or run: uv run python demo.py --offline")
+        raise SystemExit("The `claude` command was not found. Install Claude Code, or run: uv run python demo.py --offline")
 
     if not ingest.list_sources():
         print(f"Seeded {seed()} sources for Maja Lindqvist.")
     serve_jobs()
-    print(f"Model: {'canned offline stand-in' if fake_llm_enabled() else 'real Bedrock calls'}")
+    print(f"Model: {'canned offline stand-in' if fake_llm_enabled() else f'real calls via {llm_backend()}'}")
     print(f"Sample job pages: http://127.0.0.1:{JOBS_PORT}/kulturproducent.html and /js-only.html")
     uvicorn.run("app.main:app", host="127.0.0.1", port=8000)

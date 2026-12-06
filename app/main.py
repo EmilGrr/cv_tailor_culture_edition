@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from pypdf import PdfReader
 
 from . import checks, ingest, jobs, kb, llm, pipeline, render, storage
-from .config import demo_data_enabled, fake_llm_enabled, get_settings, has_aws_credentials
+from .config import demo_data_enabled, fake_llm_enabled, get_settings, llm_backend, llm_ready
 from .models import CV, Request
 
 app = FastAPI(title="CV Tailor")
@@ -70,7 +70,8 @@ def _not_found(exc: KeyError) -> HTTPException:
 def status():
     settings = get_settings()
     return {
-        "aws_credentials": has_aws_credentials(),
+        "backend": llm_backend(),
+        "llm_ready": llm_ready(),
         "demo_model": fake_llm_enabled(),
         "demo_data": demo_data_enabled(),
         "model_id": settings.model_id,

@@ -102,7 +102,10 @@ async function loadStatus() {
     s.demo_data ? h("div", { class: "pill demo", title: "Fictional persona Maja Lindqvist, stored in demo-data. Your own data is not touched." }, "DEMO data: Maja Lindqvist") : null,
     s.demo_model
       ? h("div", { class: "pill demo", title: "Canned output, no call to AWS. Only makes sense with the sample persona." }, "DEMO model, no AWS")
-      : h("div", { class: "pill" + (s.aws_credentials ? "" : " bad") }, s.aws_credentials ? "AWS key found" : "No AWS key in .env"),
+      : h("div", { class: "pill" + (s.llm_ready ? "" : " bad") },
+        s.backend === "bedrock"
+          ? (s.llm_ready ? "AWS key found" : "No AWS key in .env")
+          : (s.llm_ready ? "Claude Code" : "claude command not found")),
     h("div", { class: "pill" + (s.tectonic ? "" : " bad") }, s.tectonic ? "LaTeX ready" : "Tectonic missing"),
     h("div", { class: "pill" }, s.model_id)
   );

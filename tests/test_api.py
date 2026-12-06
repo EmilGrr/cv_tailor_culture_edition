@@ -22,7 +22,7 @@ def _add_note():
 def test_status_lists_templates():
     body = client.get("/api/status").json()
     assert {t["id"] for t in body["templates"]} == {"classic", "fun", "compact", "airy"}
-    assert body["model_id"] == "eu.anthropic.claude-sonnet-5-5"
+    assert body["model_id"] == "claude-sonnet-5-5"
 
 
 def test_upload_reports_added_and_errors():
@@ -84,7 +84,7 @@ def test_compose_unknown_application_is_404():
 def test_regenerate_section(monkeypatch):
     _add_note()
     created = storage.create_application({"title": "t", "job_text": POSTING, "cv": {"summary": "Producent."}})
-    monkeypatch.setattr(llm, "bedrock_complete", lambda s, u: '{"summary": "Ny text."}')
+    monkeypatch.setattr(llm, "default_complete", lambda s, u: '{"summary": "Ny text."}')
     response = client.post(
         f"/api/applications/{created['id']}/regenerate",
         json={"cv": created["cv"], "section": "summary", "instruction": "kortare"},

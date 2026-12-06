@@ -2,13 +2,13 @@
 
 A local tool that drafts CV text tailored to a job posting, using only facts from your own documents. You edit the text, then generate a PDF through LaTeX.
 
-Only the posting text and your source documents are sent to Claude on AWS Bedrock. Everything else runs on your computer.
+Only the posting text and your source documents are sent to Claude, through headless Claude Code on your Claude plan by default (or AWS Bedrock). Everything else runs on your computer.
 
 ## Setup
 
 1. Install dependencies: `uv sync`
 2. Install Tectonic (LaTeX engine) into `tools\tectonic\` or put `tectonic.exe` on your PATH. The first PDF run downloads the LaTeX packages it needs, then they are cached.
-3. Copy `.env.example` to `.env` and add your AWS credentials. The app only uses credentials from `.env`.
+3. Copy `.env.example` to `.env`. By default the app calls Claude through headless Claude Code (`claude -p`) with Sonnet 5.5, which uses your Claude Pro/Max login instead of API billing. Sign in once with `claude auth login`. To use AWS Bedrock instead, set `LLM_BACKEND=bedrock` and add your AWS credentials to `.env`.
 
 ## Run
 
@@ -36,7 +36,7 @@ Earlier applications are listed on the start page. Data is stored in `data\` (gi
 uv run python demo.py
 ```
 
-Open http://127.0.0.1:8000. This starts the app with the persona already loaded, in its own `demo-data\` folder, so it never mixes with your real material (the status bar shows "DEMO data"). Drafts are **real Claude calls** through the credentials in your `.env`, so they adapt to whatever posting you give it. It also serves the sample job pages on http://127.0.0.1:8001.
+Open http://127.0.0.1:8000. This starts the app with the persona already loaded, in its own `demo-data\` folder, so it never mixes with your real material (the status bar shows "DEMO data"). Drafts are **real Claude calls** through your configured backend (Claude Code by default), so they adapt to whatever posting you give it. It also serves the sample job pages on http://127.0.0.1:8001.
 
 Things to try:
 
@@ -45,7 +45,7 @@ Things to try:
 - **Edit and PDF:** edit text, regenerate a section, remove a section, then try all three templates. The CV runs to two pages in Classic and Fun, and the PDF step says so.
 - **Honesty checks:** the postings ask for things Maja has not done (VR, knowledge of sign language). They should show up as gaps in the Requirements panel and not be claimed in the CV.
 
-No AWS key, or don't want to spend a call? `uv run python demo.py --offline` uses a canned stand-in for the model that only knows this persona. It returns the same CV for any posting, so use it only to click through the interface.
+No model access, or don't want to spend a call? `uv run python demo.py --offline` uses a canned stand-in for the model that only knows this persona. It returns the same CV for any posting, so use it only to click through the interface.
 
 ## Tests
 
@@ -53,6 +53,6 @@ No AWS key, or don't want to spend a call? `uv run python demo.py --offline` use
 uv run pytest
 ```
 
-Tests never call AWS. The PDF tests are skipped if Tectonic is missing.
+Tests never call AWS or start Claude Code. The PDF tests are skipped if Tectonic is missing.
 
 See [docs/design.md](docs/design.md) for the design and the reasoning behind the AI prompts. The prompts are in `app/prompts.py`.

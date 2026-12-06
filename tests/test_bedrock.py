@@ -12,6 +12,7 @@ def test_bedrock_requires_explicit_credentials(monkeypatch):
 
 
 def test_bedrock_sends_converse_request(monkeypatch):
+    monkeypatch.setenv("LLM_BACKEND", "bedrock")
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "token")
     seen = {}
 
