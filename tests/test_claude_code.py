@@ -18,7 +18,7 @@ def fake_claude(monkeypatch):
         seen["system"] = open(command[command.index("--system-prompt-file") + 1], encoding="utf-8").read()
         return subprocess.CompletedProcess(command, seen.get("code", 0), seen.get("stdout", ""), "")
 
-    monkeypatch.setattr("app.llm.subprocess.run", run)
+    monkeypatch.setattr("app.llm._run_claude", run)
     return seen
 
 

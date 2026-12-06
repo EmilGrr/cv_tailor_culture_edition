@@ -14,6 +14,9 @@ from . import prompts
 from .config import claude_cli, fake_llm_enabled, get_settings, has_aws_credentials, llm_backend
 from .models import CV, REGENERABLE_SECTIONS, Analysis
 
+# Starts the claude process. Tests replace this name, not subprocess.run, so other code can still run processes.
+_run_claude = subprocess.run
+
 # A completion function takes (system prompt, user message) and returns the model's text.
 Complete = Callable[[str, str], str]
 
@@ -67,7 +70,7 @@ def claude_code_complete(system: str, user: str) -> str:
             "--strict-mcp-config",
         ]
         try:
-            proc = subprocess.run(
+            proc = _run_claude(
                 command,
                 input=user,
                 capture_output=True,

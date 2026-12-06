@@ -22,7 +22,7 @@ def no_real_claude(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("Tests must not start a real claude process.")
 
-    monkeypatch.setattr("app.llm.subprocess.run", forbidden)
+    monkeypatch.setattr("app.llm._run_claude", forbidden)
     for name in ("LLM_BACKEND", "CLAUDE_MODEL", "CLAUDE_CLI", "BEDROCK_MODEL_ID"):
         monkeypatch.delenv(name, raising=False)
 
